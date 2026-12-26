@@ -21,12 +21,13 @@ from __future__ import annotations
 
 import argparse
 import logging
+import signal
 import sys
 
 from .cache import Cache
 from .exporter import ExporterServer
-from .main import detect_suite
 from .refresher import RefreshThread
+from .scanner import detect_suite
 
 logger = logging.getLogger(__name__)
 
@@ -165,6 +166,13 @@ def main(argv: list[str] | None = None) -> None:
 
     # --- HTTP server (blocks main thread) -----------------------------------
     server = ExporterServer(cache=shared_cache, port=args.port, suite=suite)
+
+    def _handle_sigterm(signum: int, _frame: object) -> None:
+        logger.info("Received signal %d — shutting down", signum)
+        server.shutdown()
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
+
     try:
         server.serve_forever()
     except KeyboardInterrupt:

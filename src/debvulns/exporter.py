@@ -277,6 +277,22 @@ def _update_metrics(result: ScanResult, suite: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+_METRICS_LOCK = threading.Lock()
+_LAST_RESULT: ScanResult | None = None
+_LAST_PAYLOAD: bytes = b""
+
+
+def _get_metrics_payload(result: ScanResult, suite: str) -> bytes:
+    """Return Prometheus exposition bytes, rebuilding only when *result* changes."""
+    global _LAST_RESULT, _LAST_PAYLOAD
+    with _METRICS_LOCK:
+        if result is not _LAST_RESULT:
+            _update_metrics(result, suite)
+            _LAST_PAYLOAD = generate_latest(REGISTRY)
+            _LAST_RESULT = result
+        return _LAST_PAYLOAD
+
+
 class _MetricsHandler(http.server.BaseHTTPRequestHandler):
     """Minimal HTTP handler serving /metrics and health endpoints."""
 
@@ -301,8 +317,7 @@ class _MetricsHandler(http.server.BaseHTTPRequestHandler):
             if result is None:
                 self._send_text(503, "Not ready — waiting for first scan\n")
                 return
-            _update_metrics(result, self.suite)
-            output = generate_latest(REGISTRY)
+            output = _get_metrics_payload(result, self.suite)
             self.send_response(200)
             self.send_header("Content-Type", CONTENT_TYPE_LATEST)
             self.send_header("Content-Length", str(len(output)))
@@ -325,8 +340,13 @@ class _MetricsHandler(http.server.BaseHTTPRequestHandler):
 # ---------------------------------------------------------------------------
 
 
+class _ReusableThreadingTCPServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 class ExporterServer:
-    """Wraps a TCPServer and runs it in its own daemon thread."""
+    """Wraps a ThreadingTCPServer and runs it until shut down."""
 
     def __init__(self, cache: Cache, port: int, suite: str) -> None:
         self._cache = cache
@@ -349,8 +369,7 @@ class ExporterServer:
         Handler.cache = cache  # type: ignore[attr-defined]
         Handler.suite = suite  # type: ignore[attr-defined]
 
-        socketserver.TCPServer.allow_reuse_address = True
-        with socketserver.TCPServer(("", self._port), Handler) as server:
+        with _ReusableThreadingTCPServer(("", self._port), Handler) as server:
             self._server = server
             logger.info("Metrics server listening on :%d", self._port)
             server.serve_forever()
