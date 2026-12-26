@@ -10,11 +10,13 @@ dependencies = [
     "pydantic>=2.7.0",
     "python-dotenv>=1.0.1",
     "python-debian>=0.1.49",
-    "ruff>=0.15.4",
     "prometheus-client>=0.20.0",
 ]
 
 [project.optional-dependencies]
+dev = [
+    "ruff>=0.15.4",
+]
 test = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",

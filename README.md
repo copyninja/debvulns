@@ -125,7 +125,7 @@ Options:
 - `--refresh-interval SECS` - Seconds between full vulnerability scans
   (default: `86400` = 24 h, minimum: `3600` = 1 h).
 - `--cache-dir DIR` - Directory for warm-start disk cache of downloaded data
-  (default: `/var/cache/debvulns-exporter`).
+  (default: `/var/cache/debvulns`).
 - `--no-cache` - Disable disk caching; always re-download on every refresh.
 - `--vuln-url URL` - Override the Debian Security Tracker vulnerability data URL.
 - `--epss-url URL` - Override the EPSS CSV data URL.
@@ -186,7 +186,7 @@ A ready-to-use systemd unit file is provided at
 
 The unit runs as the `debvulns` user, applies security hardening
 (`ProtectSystem=strict`, `ProtectHome=true`, `NoNewPrivileges=true`), and writes its disk
-cache to `/var/cache/debvulns-exporter`.
+cache to `/var/cache/debvulns`.
 
 > [!NOTE]
 > Because `ProtectHome=true` is set, the Python runtime and virtual environment must be

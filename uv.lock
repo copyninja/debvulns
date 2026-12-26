@@ -298,7 +298,7 @@ wheels = [
 
 [[package]]
 name = "debvulns"
-version = "0.2.3"
+version = "0.2.4"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
@@ -307,10 +307,12 @@ dependencies = [
     { name = "pydantic" },
     { name = "python-debian" },
     { name = "python-dotenv" },
-    { name = "ruff" },
 ]
 
 [package.optional-dependencies]
+dev = [
+    { name = "ruff" },
+]
 test = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -330,9 +332,9 @@ requires-dist = [
     { name = "pytest-mock", marker = "extra == 'test'", specifier = ">=3.12.0" },
     { name = "python-debian", specifier = ">=0.1.49" },
     { name = "python-dotenv", specifier = ">=1.0.1" },
-    { name = "ruff", specifier = ">=0.15.4" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.15.4" },
 ]
-provides-extras = ["test"]
+provides-extras = ["dev", "test"]
 
 [[package]]
 name = "h11"
