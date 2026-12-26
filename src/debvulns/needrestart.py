@@ -38,7 +38,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 
-from .package import version_compare
+from .package import get_running_kernel_version, version_compare
 
 logger = logging.getLogger(__name__)
 
@@ -219,6 +219,7 @@ def detect_kernel_reboot() -> tuple[bool, str, str | None]:
 
     # --- Strategy 1: dpkg-query for installed linux-image-* packages --------
     expected: str | None = None
+    expected_from_dpkg = False
     try:
         result = subprocess.run(
             [
@@ -244,6 +245,7 @@ def detect_kernel_reboot() -> tuple[bool, str, str | None]:
                 best_version = version
         if best_version:
             expected = best_version
+            expected_from_dpkg = True
     except Exception as exc:
         logger.debug("dpkg-query for kernel packages failed: %s", exc)
 
@@ -264,15 +266,22 @@ def detect_kernel_reboot() -> tuple[bool, str, str | None]:
         logger.debug("Could not determine expected kernel version")
         return False, running, None
 
-    # Compare: strip epoch prefix from dpkg version if present for comparison
-    # Running kernel is in uname format e.g. "6.1.0-27-amd64"
-    # dpkg version may be "6.1.0-27" (without arch suffix) or "6.1.0-27+deb12u1"
-    # A simple substring check handles the common case; version_compare handles the rest
+    # Compare using Debian package version when expected came from dpkg-query
+    # so we don't compare dpkg versions (e.g. 6.1.119-1) against uname -r
+    # strings (e.g. 6.1.0-27-amd64).
     try:
-        # Try exact match first (running is a substring of expected)
-        reboot_needed = (
-            running not in expected and version_compare(expected, running) > 0
-        )
+        if expected_from_dpkg:
+            running_pkg_ver = get_running_kernel_version()
+            if running_pkg_ver is not None:
+                reboot_needed = version_compare(expected, str(running_pkg_ver)) > 0
+            else:
+                reboot_needed = (
+                    running not in expected and version_compare(expected, running) > 0
+                )
+        else:
+            reboot_needed = (
+                running not in expected and version_compare(expected, running) > 0
+            )
     except Exception:
         reboot_needed = running not in expected
 
