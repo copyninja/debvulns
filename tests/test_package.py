@@ -97,9 +97,20 @@ class TestPackageOrigin:
 
     def test_is_debian_origin_known_suite_archive(self):
         """Known suite in archive field without origin → Debian."""
-        for suite in ("bookworm", "bullseye", "buster", "sid", "unstable", "stable", "testing", "trixie"):
+        for suite in (
+            "bookworm",
+            "bullseye",
+            "buster",
+            "sid",
+            "unstable",
+            "stable",
+            "testing",
+            "trixie",
+        ):
             pkg = Package("curl", Version("8.5.0"), archive=suite)
-            assert pkg.is_debian_origin is True, f"Expected Debian for archive={suite!r}"
+            assert pkg.is_debian_origin is True, (
+                f"Expected Debian for archive={suite!r}"
+            )
 
     def test_is_not_debian_origin_third_party(self):
         """archive='now' and empty origin → third-party / locally installed."""
@@ -137,7 +148,9 @@ class TestPackageOrigin:
 
     def test_is_not_debian_non_empty_non_debian_origin(self):
         """Non-empty origin that is not 'Debian' → not Debian origin."""
-        pkg = Package("grafana", Version("13.1.0"), origin="Grafana Labs", archive="now")
+        pkg = Package(
+            "grafana", Version("13.1.0"), origin="Grafana Labs", archive="now"
+        )
         assert pkg.is_debian_origin is False
 
     def test_package_default_origin_fields(self):
@@ -289,10 +302,15 @@ class TestGetInstalledPackages:
     def test_get_installed_packages_fallback_dpkg_query(self, mocker):
         mocker.patch("debvulns.package._has_apt_pkg", False)
         mocker.patch("debvulns.package.apt_pkg", None)
-        mocker.patch("debvulns.package._get_installed_packages_system_apt", return_value=None)
+        mocker.patch(
+            "debvulns.package._get_installed_packages_system_apt", return_value=None
+        )
         mocker.patch("shutil.which", return_value=True)
 
-        mock_stdout = "installed\tcurl\t8.5.0-1\tcurl\t8.5.0-1\tDebian\ninstalled\tlibc6\t2.36-9+deb12u7\tglibc\t2.36-9\tGNU\n"
+        mock_stdout = (
+            "installed\tcurl\t8.5.0-1\tcurl\t8.5.0-1\tDebian\n"
+            "installed\tlibc6\t2.36-9+deb12u7\tglibc\t2.36-9\tGNU\n"
+        )
         mock_run = MagicMock()
         mock_run.stdout = mock_stdout
         mocker.patch("subprocess.run", return_value=mock_run)
@@ -316,7 +334,9 @@ class TestGetInstalledPackages:
     def test_get_installed_packages_all_failed(self, mocker):
         mocker.patch("debvulns.package._has_apt_pkg", False)
         mocker.patch("debvulns.package.apt_pkg", None)
-        mocker.patch("debvulns.package._get_installed_packages_system_apt", return_value=None)
+        mocker.patch(
+            "debvulns.package._get_installed_packages_system_apt", return_value=None
+        )
         mocker.patch("shutil.which", return_value=False)
 
         packages = get_installed_packages()
@@ -327,7 +347,10 @@ class TestGetInstalledPackages:
         mocker.patch("debvulns.package._has_apt_pkg", False)
         mocker.patch("debvulns.package.apt_pkg", None)
         mock_bridge = [Package("bridgepkg", Version("1.0"))]
-        mocker.patch("debvulns.package._get_installed_packages_system_apt", return_value=mock_bridge)
+        mocker.patch(
+            "debvulns.package._get_installed_packages_system_apt",
+            return_value=mock_bridge,
+        )
 
         packages = get_installed_packages()
         assert packages == mock_bridge
@@ -335,10 +358,50 @@ class TestGetInstalledPackages:
 
 class TestIsKernelPackage:
     def test_kernel_packages(self):
-        assert is_kernel_package(Package("linux-image-6.1.0-28-amd64", Version("6.1.128-1"), "linux", Version("6.1.128-1"))) is True
-        assert is_kernel_package(Package("linux-image-amd64", Version("6.1.128-1"), "linux-signed-amd64", Version("6.1.128+1"))) is True
-        assert is_kernel_package(Package("linux-headers-6.1.0-28-amd64", Version("6.1.128-1"), "linux", Version("6.1.128-1"))) is True
-        assert is_kernel_package(Package("linux-modules-6.1.0-28-amd64", Version("6.1.128-1"), "linux", Version("6.1.128-1"))) is True
+        assert (
+            is_kernel_package(
+                Package(
+                    "linux-image-6.1.0-28-amd64",
+                    Version("6.1.128-1"),
+                    "linux",
+                    Version("6.1.128-1"),
+                )
+            )
+            is True
+        )
+        assert (
+            is_kernel_package(
+                Package(
+                    "linux-image-amd64",
+                    Version("6.1.128-1"),
+                    "linux-signed-amd64",
+                    Version("6.1.128+1"),
+                )
+            )
+            is True
+        )
+        assert (
+            is_kernel_package(
+                Package(
+                    "linux-headers-6.1.0-28-amd64",
+                    Version("6.1.128-1"),
+                    "linux",
+                    Version("6.1.128-1"),
+                )
+            )
+            is True
+        )
+        assert (
+            is_kernel_package(
+                Package(
+                    "linux-modules-6.1.0-28-amd64",
+                    Version("6.1.128-1"),
+                    "linux",
+                    Version("6.1.128-1"),
+                )
+            )
+            is True
+        )
 
     def test_non_kernel_packages(self):
         assert is_kernel_package(Package("bash", Version("5.2-2"))) is False
@@ -354,14 +417,19 @@ class TestGetRunningKernelVersion:
 
     def test_platform_version_parsing(self, monkeypatch):
         monkeypatch.delenv("DEBVULNS_RUNNING_KERNEL", raising=False)
-        monkeypatch.setattr("platform.version", lambda: "#1 SMP PREEMPT_DYNAMIC Debian 7.2.12-1 (2026-10-22)")
+        monkeypatch.setattr(
+            "platform.version",
+            lambda: "#1 SMP PREEMPT_DYNAMIC Debian 7.2.12-1 (2026-10-22)",
+        )
         ver = get_running_kernel_version()
         assert ver is not None
         assert str(ver) == "7.2.12-1"
 
     def test_platform_version_bookworm(self, monkeypatch):
         monkeypatch.delenv("DEBVULNS_RUNNING_KERNEL", raising=False)
-        monkeypatch.setattr("platform.version", lambda: "#1 SMP Debian 6.1.119-1 (2024-11-22)")
+        monkeypatch.setattr(
+            "platform.version", lambda: "#1 SMP Debian 6.1.119-1 (2024-11-22)"
+        )
         ver = get_running_kernel_version()
         assert ver is not None
         assert str(ver) == "6.1.119-1"
@@ -370,9 +438,20 @@ class TestGetRunningKernelVersion:
         monkeypatch.delenv("DEBVULNS_RUNNING_KERNEL", raising=False)
         monkeypatch.setattr("platform.version", lambda: "#1 SMP invalid")
         proc_file = tmp_path / "proc_version"
-        proc_file.write_text("Linux version 6.1.0-27-amd64 (gcc) #1 SMP Debian 6.1.119-1 (2024-11-22)\n")
-        monkeypatch.setattr("os.path.exists", lambda p: True if p == "/proc/version" else False)
-        monkeypatch.setattr("builtins.open", lambda p, *args, **kwargs: proc_file.open(*args, **kwargs) if p == "/proc/version" else open(p, *args, **kwargs))
+        proc_file.write_text(
+            "Linux version 6.1.0-27-amd64 (gcc) #1 SMP Debian 6.1.119-1 (2024-11-22)\n"
+        )
+        monkeypatch.setattr(
+            "os.path.exists", lambda p: True if p == "/proc/version" else False
+        )
+        monkeypatch.setattr(
+            "builtins.open",
+            lambda p, *args, **kwargs: (
+                proc_file.open(*args, **kwargs)
+                if p == "/proc/version"
+                else open(p, *args, **kwargs)
+            ),
+        )
         ver = get_running_kernel_version()
         assert ver is not None
         assert str(ver) == "6.1.119-1"
@@ -386,5 +465,3 @@ class TestGetRunningKernelVersion:
         ver = get_running_kernel_version()
         assert ver is not None
         assert str(ver) == "6.1.0-28"
-
-

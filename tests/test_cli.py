@@ -17,7 +17,6 @@ from debvulns.vulnerability import Vulnerability
 from tests.conftest import requires_debian, requires_debsecan
 
 
-
 @pytest.fixture
 def sample_packages():
     return [
@@ -89,7 +88,7 @@ def test_get_cache_dir_fallback():
     # To mock this, we can patch os.makedirs to raise PermissionError
     # for the first path but succeed for the fallback ~/.cache/debvulns
     original_makedirs = os.makedirs
-    
+
     def mock_makedirs(name, mode=0o777, exist_ok=False):
         if "/unwritable" in name:
             raise PermissionError("Unwritable directory")
@@ -161,10 +160,10 @@ def test_write_csv(capsys):
     lines = captured.out.strip().split("\n")
     assert len(lines) == 2
     assert "CVE,Package,Severity" in lines[0]
-    
+
     # Read as CSV
     reader = csv.reader(lines)
-    header = next(reader)
+    next(reader)
     row = next(reader)
     assert row[0] == "CVE-2024-1234"
     assert row[1] == "bash"
@@ -179,7 +178,15 @@ def test_write_csv(capsys):
 @patch("debvulns.cli.vulnerability.fetch_data", new_callable=AsyncMock)
 @patch("debvulns.cli.package.get_installed_packages")
 async def test_async_main_json_no_filter(
-    mock_get_pkgs, mock_fetch_data, mock_download_epss, mock_detect, capsys, sample_packages, sample_vulnerabilities, sample_epss_data, mock_apt_pkg
+    mock_get_pkgs,
+    mock_fetch_data,
+    mock_download_epss,
+    mock_detect,
+    capsys,
+    sample_packages,
+    sample_vulnerabilities,
+    sample_epss_data,
+    mock_apt_pkg,
 ):
     mock_get_pkgs.return_value = sample_packages
     feed = {}
@@ -207,7 +214,15 @@ async def test_async_main_json_no_filter(
 @patch("debvulns.cli.vulnerability.fetch_data", new_callable=AsyncMock)
 @patch("debvulns.cli.package.get_installed_packages")
 async def test_async_main_severity_filter(
-    mock_get_pkgs, mock_fetch_data, mock_download_epss, mock_detect, capsys, sample_packages, sample_vulnerabilities, sample_epss_data, mock_apt_pkg
+    mock_get_pkgs,
+    mock_fetch_data,
+    mock_download_epss,
+    mock_detect,
+    capsys,
+    sample_packages,
+    sample_vulnerabilities,
+    sample_epss_data,
+    mock_apt_pkg,
 ):
     mock_get_pkgs.return_value = sample_packages
     feed = {}
@@ -234,7 +249,15 @@ async def test_async_main_severity_filter(
 @patch("debvulns.cli.vulnerability.fetch_data", new_callable=AsyncMock)
 @patch("debvulns.cli.package.get_installed_packages")
 async def test_async_main_csv(
-    mock_get_pkgs, mock_fetch_data, mock_download_epss, mock_detect, capsys, sample_packages, sample_vulnerabilities, sample_epss_data, mock_apt_pkg
+    mock_get_pkgs,
+    mock_fetch_data,
+    mock_download_epss,
+    mock_detect,
+    capsys,
+    sample_packages,
+    sample_vulnerabilities,
+    sample_epss_data,
+    mock_apt_pkg,
 ):
     mock_get_pkgs.return_value = sample_packages
     feed = {}
@@ -259,7 +282,14 @@ async def test_async_main_csv(
 @patch("debvulns.cli.vulnerability.fetch_data", new_callable=AsyncMock)
 @patch("debvulns.cli.package.get_installed_packages")
 async def test_async_main_caching_flow(
-    mock_get_pkgs, mock_fetch_data, mock_download_epss, mock_detect, sample_packages, sample_vulnerabilities, sample_epss_data, mock_apt_pkg
+    mock_get_pkgs,
+    mock_fetch_data,
+    mock_download_epss,
+    mock_detect,
+    sample_packages,
+    sample_vulnerabilities,
+    sample_epss_data,
+    mock_apt_pkg,
 ):
     mock_get_pkgs.return_value = sample_packages
     feed = {}
@@ -270,11 +300,11 @@ async def test_async_main_caching_flow(
 
     with tempfile.TemporaryDirectory() as tmpdir:
         test_args = ["debvulns", "--cache-dir", tmpdir]
-        
+
         # First execution (downloads and populates cache)
         with patch("sys.argv", test_args):
             await cli.async_main()
-        
+
         assert mock_fetch_data.call_count == 1
         assert mock_download_epss.call_count == 1
 
@@ -316,7 +346,15 @@ def test_sort_vulnerabilities():
 @patch("debvulns.cli.vulnerability.fetch_data", new_callable=AsyncMock)
 @patch("debvulns.cli.package.get_installed_packages")
 async def test_async_main_sorting(
-    mock_get_pkgs, mock_fetch_data, mock_download_epss, mock_detect, capsys, sample_packages, sample_vulnerabilities, sample_epss_data, mock_apt_pkg
+    mock_get_pkgs,
+    mock_fetch_data,
+    mock_download_epss,
+    mock_detect,
+    capsys,
+    sample_packages,
+    sample_vulnerabilities,
+    sample_epss_data,
+    mock_apt_pkg,
 ):
     mock_get_pkgs.return_value = sample_packages
     feed = {}
@@ -496,12 +534,15 @@ class TestDebsecanIntegration:
         if extra_in_debvulns:
             print(
                 f"\n[debsecan vs debvulns] Note: {len(extra_in_debvulns)} ID(s) "
-                f"found in debvulns but not yet in debsecan feed (newly published upstream):\n"
+                "found in debvulns but not yet in debsecan feed "
+                "(newly published upstream):\n"
                 + "\n".join(f"  {vid}" for vid in sorted(extra_in_debvulns)),
                 file=sys.stderr,
             )
             for vid in extra_in_debvulns:
-                assert vid.startswith("CVE-") or vid.startswith("TEMP-"), f"Invented ID: {vid}"
+                assert vid.startswith("CVE-") or vid.startswith("TEMP-"), (
+                    f"Invented ID: {vid}"
+                )
 
         # 6. Informational: IDs debsecan knows about that debvulns didn't report.
         #    This is expected — debsecan includes low/negligible/unurgent entries
@@ -510,8 +551,7 @@ class TestDebsecanIntegration:
         if missing_in_debvulns:
             print(
                 f"[debsecan vs debvulns] "
-                f"{len(missing_in_debvulns)} ID(s) in debsecan not reported by debvulns "
-                f"(expected — urgency/version-match differences)",
+                f"{len(missing_in_debvulns)} ID(s) in debsecan not reported by "
+                "debvulns (expected — urgency/version-match differences)",
                 file=sys.stderr,
             )
-

@@ -1,7 +1,6 @@
-import os
 import platform
 import subprocess
-from unittest.mock import MagicMock, AsyncMock
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -10,7 +9,7 @@ def is_debian():
     if not platform.system().lower().startswith("linux"):
         return False
     try:
-        with open("/etc/debian_version", "r"):
+        with open("/etc/debian_version"):
             return True
     except (FileNotFoundError, PermissionError):
         return False
@@ -43,7 +42,7 @@ requires_debsecan = pytest.mark.skipif(
 @pytest.fixture
 def mock_apt_pkg(mocker):
     mock = MagicMock()
-    mock.version_compare = lambda a, b: (1 if a > b else (-1 if a < b else 0))
+    mock.version_compare = lambda a, b: 1 if a > b else (-1 if a < b else 0)
     mocker.patch("debvulns.package.apt_pkg", mock)
     mocker.patch("debvulns.package._has_apt_pkg", True)
     mocker.patch("debvulns.package.version_compare", mock.version_compare)
@@ -55,9 +54,30 @@ def sample_packages():
     from debvulns.package import Package, Version
 
     return [
-        Package("bash", Version("5.2-2"), "bash", Version("5.2-2"), origin="Debian", archive="unstable"),
-        Package("openssl", Version("3.0.16-1"), "openssl", Version("3.0.16-1"), origin="Debian", archive="unstable"),
-        Package("curl", Version("8.5.0-1"), "curl", Version("8.5.0-1"), origin="Debian", archive="unstable"),
+        Package(
+            "bash",
+            Version("5.2-2"),
+            "bash",
+            Version("5.2-2"),
+            origin="Debian",
+            archive="unstable",
+        ),
+        Package(
+            "openssl",
+            Version("3.0.16-1"),
+            "openssl",
+            Version("3.0.16-1"),
+            origin="Debian",
+            archive="unstable",
+        ),
+        Package(
+            "curl",
+            Version("8.5.0-1"),
+            "curl",
+            Version("8.5.0-1"),
+            origin="Debian",
+            archive="unstable",
+        ),
     ]
 
 
@@ -67,7 +87,14 @@ def sample_non_debian_packages():
     from debvulns.package import Package, Version
 
     return [
-        Package("grafana", Version("8.1.5"), "grafana", Version("8.1.5"), origin="", archive="now"),
+        Package(
+            "grafana",
+            Version("8.1.5"),
+            "grafana",
+            Version("8.1.5"),
+            origin="",
+            archive="now",
+        ),
     ]
 
 
@@ -79,12 +106,20 @@ def sample_osv_response():
         "summary": "Grafana snapshot vulnerability",
         "details": "Unauthenticated users can view snapshots with lowest database key.",
         "aliases": ["GHSA-69j6-29vr-p3j9"],
-        "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:L"}],
+        "severity": [
+            {"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:L"}
+        ],
         "affected": [
             {
                 "versions": [
-                    "v8.1.5", "v8.1.4", "v8.1.3", "v8.1.2", "v8.1.1",
-                    "v7.5.10", "v7.5.9", "v7.5.8",
+                    "v8.1.5",
+                    "v8.1.4",
+                    "v8.1.3",
+                    "v8.1.2",
+                    "v8.1.1",
+                    "v7.5.10",
+                    "v7.5.9",
+                    "v7.5.8",
                 ],
                 "ranges": [],
             }

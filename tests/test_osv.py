@@ -13,7 +13,6 @@ from debvulns.osv import (
 )
 from debvulns.package import Package, Version
 
-
 # ---------------------------------------------------------------------------
 # OsvVulnerability
 # ---------------------------------------------------------------------------
@@ -209,7 +208,9 @@ class TestFetchOsvVuln:
         import httpx
 
         mock_client = AsyncMock()
-        mock_client.get = AsyncMock(side_effect=httpx.ConnectError("Connection refused"))
+        mock_client.get = AsyncMock(
+            side_effect=httpx.ConnectError("Connection refused")
+        )
 
         result = await fetch_osv_vuln("CVE-2021-39226", client=mock_client)
         assert result is None
@@ -269,11 +270,17 @@ class TestCheckNonDebianPackages:
     @pytest.mark.asyncio
     async def test_grafana_fixed_version_not_reported(self, sample_osv_response):
         """Grafana 13.1.0 is NOT in OSV affected list → should NOT be reported."""
-        from debvulns.package import Package, Version
         from debvulns.vulnerability import Vulnerability
 
         fixed_grafana = [
-            Package("grafana", Version("13.1.0"), "grafana", Version("13.1.0"), origin="", archive="now")
+            Package(
+                "grafana",
+                Version("13.1.0"),
+                "grafana",
+                Version("13.1.0"),
+                origin="",
+                archive="now",
+            )
         ]
 
         grafana_vuln = Vulnerability(
@@ -303,7 +310,9 @@ class TestCheckNonDebianPackages:
             )
             mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=None)
 
-            results = await check_non_debian_packages(fixed_grafana, vuln_feed, epss_data)
+            results = await check_non_debian_packages(
+                fixed_grafana, vuln_feed, epss_data
+            )
 
         assert len(results) == 0
 
