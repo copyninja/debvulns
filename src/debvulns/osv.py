@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from dataclasses import dataclass, field
 
 import httpx
@@ -30,6 +31,53 @@ from .package import Package
 logger = logging.getLogger(__name__)
 
 OSV_BASE_URL = "https://api.osv.dev/v1/vulns"
+
+
+_CVSS3_AV = {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.20}
+_CVSS3_AC = {"L": 0.77, "H": 0.44}
+_CVSS3_UI = {"N": 0.85, "R": 0.62}
+_CVSS3_CIA = {"N": 0.0, "L": 0.22, "H": 0.56}
+_CVSS3_PR_UNCHANGED = {"N": 0.85, "L": 0.62, "H": 0.27}
+_CVSS3_PR_CHANGED = {"N": 0.85, "L": 0.68, "H": 0.50}
+
+
+def _cvss_v3_base_score(vector: str) -> float | None:
+    """Compute the CVSS v3.0/3.1 base score from a vector string."""
+    if not vector.startswith(("CVSS:3.0/", "CVSS:3.1/")):
+        return None
+    metrics: dict[str, str] = {}
+    for part in vector.split("/")[1:]:
+        if ":" not in part:
+            return None
+        k, v = part.split(":", 1)
+        metrics[k] = v
+    try:
+        scope = metrics["S"]
+        av = _CVSS3_AV[metrics["AV"]]
+        ac = _CVSS3_AC[metrics["AC"]]
+        pr = (_CVSS3_PR_CHANGED if scope == "C" else _CVSS3_PR_UNCHANGED)[metrics["PR"]]
+        ui = _CVSS3_UI[metrics["UI"]]
+        c = _CVSS3_CIA[metrics["C"]]
+        i = _CVSS3_CIA[metrics["I"]]
+        a = _CVSS3_CIA[metrics["A"]]
+    except KeyError:
+        return None
+
+    iss = 1.0 - (1.0 - c) * (1.0 - i) * (1.0 - a)
+    if iss <= 0.0:
+        return 0.0
+    if scope == "U":
+        impact = 6.42 * iss
+    elif scope == "C":
+        impact = 7.52 * (iss - 0.029) - 3.25 * ((iss - 0.02) ** 15)
+    else:
+        return None
+
+    if impact <= 0.0:
+        return 0.0
+    exploitability = 8.22 * av * ac * pr * ui
+    raw = impact + exploitability if scope == "U" else 1.08 * (impact + exploitability)
+    return min(10.0, math.ceil(raw * 10.0) / 10.0)
 
 
 @dataclass
@@ -47,7 +95,7 @@ class OsvVulnerability:
     aliases: list[str] = field(default_factory=list)
 
     def cvss_base_score(self) -> float:
-        """Extract the numeric CVSS base score (0.0 if not available)."""
+        """Extract the numeric CVSS base score (5.0 fallback if unavailable)."""
         for entry in self.severity:
             score_val = entry.get("base_score")
             if score_val is not None:
@@ -55,6 +103,11 @@ class OsvVulnerability:
                     return float(score_val)
                 except (TypeError, ValueError):
                     pass
+            score_vec = entry.get("score")
+            if isinstance(score_vec, str):
+                parsed = _cvss_v3_base_score(score_vec)
+                if parsed is not None:
+                    return parsed
         # Fallback: return 5.0 so the CVE ends up in "medium" rather than
         # being silently dropped.
         return 5.0
