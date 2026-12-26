@@ -1,6 +1,4 @@
-import os
 import subprocess
-import tempfile
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -124,7 +122,8 @@ class TestListVulnerabilities:
         with patch("debvulns.main.installed_packages", sample_packages):
             with patch("debvulns.main.vulnerability_feed", {}):
                 with patch("debvulns.main.epss_data", {}):
-                    # To hit the string return 'No vulnerabilities detected...', categorized must be empty.
+                    # To hit the string return 'No vulnerabilities detected...',
+                    # categorized must be empty.
                     with patch(
                         "debvulns.main.vulnerability.categorise_vulnerabilities",
                         return_value={},
@@ -164,8 +163,6 @@ class TestListVulnerabilities:
                     for vulns in result.values():
                         cve_ids.extend(vulns)
                     assert cve_ids.count("CVE-2024-1234") == 1
-
-
 
     @pytest.mark.asyncio
     async def test_non_debian_packages_excluded_from_debian_scan(
@@ -235,7 +232,8 @@ class TestListVulnerabilities:
 
     @pytest.mark.asyncio
     async def test_kernel_vulnerability_requires_running_kernel(self, mocker):
-        """Kernel vulnerability is reported when running kernel is unfixed, even if fixed pkg installed."""
+        """Kernel vulnerability is reported when running kernel is unfixed,
+        even if a fixed package is installed on disk."""
         from debvulns.package import Package, Version
         from debvulns.vulnerability import Vulnerability
 
@@ -306,6 +304,7 @@ class TestListVulnerabilities:
                     result = await list_vulnerabilities()
 
         assert isinstance(result, (dict, str))
+
 
 class TestResearchCves:
     @pytest.mark.asyncio
@@ -434,23 +433,25 @@ class TestCreateMcp:
         )
 
 
+def _close_coro(coro):
+    coro.close()
+
+
 class TestMain:
-    @patch("debvulns.main.asyncio.get_event_loop")
+    @patch("debvulns.main.asyncio.run", side_effect=_close_coro)
     @patch("debvulns.main.create_mcp")
     @patch("sys.argv", ["main.py", "--transport", "stdio"])
-    def test_main_stdio(self, mock_create_mcp, mock_get_loop):
+    def test_main_stdio(self, mock_create_mcp, mock_run):
         mock_mcp = MagicMock()
         mock_create_mcp.return_value = mock_mcp
-        mock_loop = MagicMock()
-        mock_get_loop.return_value = mock_loop
 
         main.main()
 
         mock_create_mcp.assert_called_once_with("stdio", "0.0.0.0", 8000, "/mcp")
         mock_mcp.run.assert_called_once_with(transport="stdio")
-        mock_loop.run_until_complete.assert_called_once()
+        mock_run.assert_called_once()
 
-    @patch("debvulns.main.asyncio.get_event_loop")
+    @patch("debvulns.main.asyncio.run", side_effect=_close_coro)
     @patch("debvulns.main.create_mcp")
     @patch(
         "sys.argv",
@@ -466,26 +467,22 @@ class TestMain:
             "/sse",
         ],
     )
-    def test_main_sse(self, mock_create_mcp, mock_get_loop):
+    def test_main_sse(self, mock_create_mcp, mock_run):
         mock_mcp = MagicMock()
         mock_create_mcp.return_value = mock_mcp
-        mock_loop = MagicMock()
-        mock_get_loop.return_value = mock_loop
 
         main.main()
 
         mock_create_mcp.assert_called_once_with("sse", "1.2.3.4", 1234, "/sse")
         mock_mcp.run.assert_called_once_with(transport="sse")
-        mock_loop.run_until_complete.assert_called_once()
+        mock_run.assert_called_once()
 
-    @patch("debvulns.main.asyncio.get_event_loop")
+    @patch("debvulns.main.asyncio.run", side_effect=_close_coro)
     @patch("debvulns.main.create_mcp")
     @patch("sys.argv", ["main.py", "--transport", "streamable-http"])
-    def test_main_streamable_http(self, mock_create_mcp, mock_get_loop):
+    def test_main_streamable_http(self, mock_create_mcp, mock_run):
         mock_mcp = MagicMock()
         mock_create_mcp.return_value = mock_mcp
-        mock_loop = MagicMock()
-        mock_get_loop.return_value = mock_loop
 
         main.main()
 
@@ -493,17 +490,20 @@ class TestMain:
             "streamable-http", "0.0.0.0", 8000, "/mcp"
         )
         mock_mcp.run.assert_called_once_with(transport="streamable-http")
-        mock_loop.run_until_complete.assert_called_once()
+        mock_run.assert_called_once()
 
-    @patch("debvulns.main.asyncio.get_event_loop")
+    @patch("debvulns.main.asyncio.run")
     @patch("debvulns.main.create_mcp")
     @patch("sys.argv", ["main.py"])
-    def test_main_initialization_failure(self, mock_create_mcp, mock_get_loop, caplog):
+    def test_main_initialization_failure(self, mock_create_mcp, mock_run, caplog):
         mock_mcp = MagicMock()
         mock_create_mcp.return_value = mock_mcp
-        mock_loop = MagicMock()
-        mock_get_loop.return_value = mock_loop
-        mock_loop.run_until_complete.side_effect = Exception("Test init failure")
+
+        def _fail(coro):
+            coro.close()
+            raise Exception("Test init failure")
+
+        mock_run.side_effect = _fail
 
         main.main()
 

@@ -20,7 +20,7 @@ async def download_epss(url: str | None = None) -> dict[str, dict[str, float]]:
     logger.info("Downloading EPSS data from %s", url)
 
     if url.startswith(("http://", "https://")):
-        async with httpx.AsyncClient(follow_redirects=True) as client:
+        async with httpx.AsyncClient(follow_redirects=True, timeout=30.0) as client:
             response = await client.get(url)
             response.raise_for_status()
             raw_content = response.content

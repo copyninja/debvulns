@@ -30,16 +30,14 @@ Cache freshness thresholds
 from __future__ import annotations
 
 import asyncio
-import copy
 import json
 import logging
 import os
 import random
-import tempfile
 import threading
 import time
 
-from . import epss, needrestart, osv, package, vulnerability
+from . import epss, needrestart, osv, package, scanner, vulnerability
 from .cache import Cache, ScanResult
 
 logger = logging.getLogger(__name__)
@@ -57,82 +55,6 @@ def _backoff_delay(attempt: int) -> float:
     delay = min(BACKOFF_BASE * (2**attempt), BACKOFF_MAX)
     jitter = delay * BACKOFF_JITTER
     return delay + random.uniform(-jitter, jitter)
-
-
-# ---------------------------------------------------------------------------
-# Serialisation helpers (reused from cli.py pattern)
-# ---------------------------------------------------------------------------
-
-
-def _serialize_vulnerabilities(
-    feed: dict[str, list[vulnerability.Vulnerability]],
-) -> dict:
-    return {
-        pkg: [
-            {
-                "bug_id": v.bug_id,
-                "package": v.package,
-                "description": v.description,
-                "unstable_version": (
-                    str(v.unstable_version) if v.unstable_version else ""
-                ),
-                "other_versions": [str(ov) for ov in v.other_versions],
-                "is_binary": v.is_binary,
-                "urgency": v.urgency,
-                "remote": v.remote,
-                "fix_available": v.fix_available,
-            }
-            for v in vulns
-        ]
-        for pkg, vulns in feed.items()
-    }
-
-
-def _deserialize_vulnerabilities(
-    data: dict,
-) -> dict[str, list[vulnerability.Vulnerability]]:
-    feed: dict[str, list[vulnerability.Vulnerability]] = {}
-    for pkg, vulns in data.items():
-        feed[pkg] = [
-            vulnerability.Vulnerability(
-                bug_id=v["bug_id"],
-                package=v["package"],
-                description=v["description"],
-                unstable_version=v["unstable_version"],
-                other_versions=v["other_versions"],
-                is_binary=v["is_binary"],
-                urgency=v["urgency"],
-                remote=v["remote"],
-                fix_available=v["fix_available"],
-            )
-            for v in vulns
-        ]
-    return feed
-
-
-def _is_fresh(path: str, max_age: float) -> bool:
-    """Return True if *path* exists and is younger than *max_age* seconds."""
-    if not os.path.exists(path):
-        return False
-    return (time.time() - os.path.getmtime(path)) < max_age
-
-
-def _atomic_write_json(data: object, dest_path: str) -> None:
-    """Write *data* as JSON to *dest_path* atomically via a temp file."""
-    dir_name = os.path.dirname(dest_path)
-    # Write to a named temp file in the same directory so os.replace is atomic
-    fd, tmp_path = tempfile.mkstemp(dir=dir_name, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as fh:
-            json.dump(data, fh)
-        os.replace(tmp_path, dest_path)
-    except Exception:
-        # Clean up temp file on failure; propagate the exception
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        raise
 
 
 # ---------------------------------------------------------------------------
@@ -157,11 +79,11 @@ async def _run_scan(
     )
     vuln_feed: dict[str, list[vulnerability.Vulnerability]] | None = None
 
-    if vuln_cache_path and _is_fresh(vuln_cache_path, refresh_interval):
+    if vuln_cache_path and scanner.is_cache_valid(vuln_cache_path, refresh_interval):
         logger.debug("Loading vulnerability data from disk cache: %s", vuln_cache_path)
         try:
             with open(vuln_cache_path) as fh:
-                vuln_feed = _deserialize_vulnerabilities(json.load(fh))
+                vuln_feed = scanner.deserialize_vulnerabilities(json.load(fh))
         except Exception as exc:
             logger.warning("Failed to read vulnerability cache: %s", exc)
 
@@ -170,9 +92,8 @@ async def _run_scan(
         vuln_feed = await vulnerability.fetch_data(suite, vuln_url)
         if vuln_cache_path and cache_dir:
             try:
-                os.makedirs(cache_dir, exist_ok=True)
-                _atomic_write_json(
-                    _serialize_vulnerabilities(vuln_feed),
+                scanner.atomic_write_json(
+                    scanner.serialize_vulnerabilities(vuln_feed),
                     vuln_cache_path,
                 )
                 logger.debug("Saved vulnerability data to %s", vuln_cache_path)
@@ -182,8 +103,9 @@ async def _run_scan(
     # --- 2. EPSS data -------------------------------------------------------
     epss_cache_path = os.path.join(cache_dir, "epss.json") if cache_dir else None
     epss_data: dict[str, dict[str, float]] | None = None
+    epss_ok = True
 
-    if epss_cache_path and _is_fresh(epss_cache_path, refresh_interval):
+    if epss_cache_path and scanner.is_cache_valid(epss_cache_path, refresh_interval):
         logger.debug("Loading EPSS data from disk cache: %s", epss_cache_path)
         try:
             with open(epss_cache_path) as fh:
@@ -197,116 +119,63 @@ async def _run_scan(
             epss_data = await epss.download_epss(epss_url)
             if epss_cache_path and cache_dir:
                 try:
-                    os.makedirs(cache_dir, exist_ok=True)
-                    _atomic_write_json(epss_data, epss_cache_path)
+                    scanner.atomic_write_json(epss_data, epss_cache_path)
                     logger.debug("Saved EPSS data to %s", epss_cache_path)
                 except Exception as exc:
                     logger.warning("Failed to write EPSS cache: %s", exc)
         except Exception as exc:
             # Partial failure: EPSS unavailable, continue without scores.
-            # scan_ok will remain False (set by caller) to signal degraded state.
+            # scan_ok will be False to signal degraded state.
             logger.warning(
                 "EPSS download failed, proceeding without EPSS scores: %s",
                 exc,
             )
             epss_data = {}
+            epss_ok = False
 
     # --- 3. Installed packages ----------------------------------------------
     logger.info("Reading installed packages")
     installed_packages = package.get_installed_packages()
+    debian_pkgs, non_debian_pkgs = scanner.split_packages_by_origin(installed_packages)
 
-    # Split by origin: only Debian-sourced packages go through the Debian feed.
-    debian_pkgs = [p for p in installed_packages if p.is_debian_origin]
-    non_debian_pkgs = [p for p in installed_packages if not p.is_debian_origin]
-
-    if non_debian_pkgs:
-        logger.info(
-            "Skipping %d non-Debian package(s) from Debian feed scan: %s",
-            len(non_debian_pkgs),
-            [p.name for p in non_debian_pkgs],
-        )
-
-    # --- 4. Match vulnerabilities against Debian-origin packages only -------
-    detected: list[vulnerability.Vulnerability] = []
-    running_kernel_ver = package.get_running_kernel_version()
-    for pkg in debian_pkgs:
-        src_name = "linux" if pkg.source.startswith("linux-signed-") else pkg.source
-        relevant = vuln_feed.get(src_name) or vuln_feed.get(pkg.name, [])
-        for v in relevant:
-            if v.is_vulnerable(pkg, running_kernel_version=running_kernel_ver):
-                epss_info = epss_data.get(v.bug_id, {"score": 0.0, "percentile": 0.0})
-                v_copy = copy.copy(v)
-                v_copy.epss_score = epss_info["score"]
-                v_copy.epss_percentile = epss_info["percentile"]
-                v_copy.installed_package = pkg.name
-                if v.is_kernel and running_kernel_ver is not None:
-                    v_copy.installed_version = running_kernel_ver
-                else:
-                    v_copy.installed_version = pkg.version
-                detected.append(v_copy)
-
-    # --- 5. Deduplicate (cve, package) pairs --------------------------------
-    unique: dict[tuple[str, str | None], vulnerability.Vulnerability] = {}
-    for v in detected:
-        key = (v.bug_id, v.installed_package)
-        if key not in unique:
-            unique[key] = v
+    # --- 4-5. Match & deduplicate Debian vulnerabilities --------------------
+    unique = scanner.match_debian_vulnerabilities(debian_pkgs, vuln_feed, epss_data)
 
     # --- 5b. OSV cross-check for non-Debian packages ------------------------
     if non_debian_pkgs:
         osv_cache_path = (
             os.path.join(cache_dir, "osv_results.json") if cache_dir else None
         )
-        osv_results: list[dict] = []
+        osv_results: list[dict] | None = None
 
-        if osv_cache_path and _is_fresh(osv_cache_path, osv_cache_max_age):
-            logger.debug("Loading OSV results from disk cache: %s", osv_cache_path)
-            try:
-                with open(osv_cache_path) as fh:
-                    osv_results = json.load(fh)
-            except Exception as exc:
-                logger.warning("Failed to read OSV cache: %s", exc)
-                osv_results = []
+        if osv_cache_path:
+            osv_results = scanner.load_osv_cache(
+                osv_cache_path, osv_cache_max_age, non_debian_pkgs
+            )
+            if osv_results is not None:
+                logger.debug("Loading OSV results from disk cache: %s", osv_cache_path)
 
-        if not osv_results:
+        if osv_results is None:
+            osv_results = []
             try:
                 osv_results = await osv.check_non_debian_packages(
                     non_debian_pkgs, vuln_feed, epss_data
                 )
                 if osv_cache_path and cache_dir:
                     try:
-                        os.makedirs(cache_dir, exist_ok=True)
-                        _atomic_write_json(osv_results, osv_cache_path)
+                        scanner.save_osv_cache(
+                            osv_cache_path, non_debian_pkgs, osv_results
+                        )
                         logger.debug("Saved OSV results to %s", osv_cache_path)
                     except Exception as exc:
                         logger.warning("Failed to write OSV cache: %s", exc)
             except Exception as exc:
                 logger.error("OSV cross-check failed in refresh pipeline: %s", exc)
 
-        for entry in osv_results:
-            cve_id = entry["cve"]
-            pkg_name = entry["package"]
-            key = (cve_id, pkg_name)
-            if key not in unique:
-                v_osv = vulnerability.Vulnerability(
-                    bug_id=cve_id,
-                    package=pkg_name,
-                    description=entry["description"],
-                    unstable_version="",
-                    other_versions=[],
-                    is_binary=False,
-                    urgency=entry["urgency"],
-                    remote=None,
-                    fix_available=True,
-                )
-                v_osv.epss_score = entry["epss_score"]
-                v_osv.epss_percentile = entry["epss_percentile"]
-                v_osv.installed_package = pkg_name
-                v_osv.installed_version = None
-                unique[key] = v_osv
+        scanner.merge_osv_results(unique, osv_results)
 
     # --- 6. Categorise -------------------------------------------------------
-    categorized = vulnerability.categorise_vulnerabilities(list(unique.values()))
+    categorized = scanner.categorise(unique)
 
     # --- 7. Restart / reboot detection (best-effort, non-fatal) -------------
     restart_info: needrestart.RestartInfo | None = None
@@ -337,7 +206,7 @@ async def _run_scan(
         installed_packages=installed_packages,
         scan_timestamp=time.time(),
         scan_duration=duration,
-        scan_ok=True,
+        scan_ok=epss_ok,
         restart_info=restart_info,
     )
 

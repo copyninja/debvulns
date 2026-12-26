@@ -97,4 +97,4 @@ CVE-2024-1234,0.85,0.95
 
         await download_epss()
 
-        httpx_client.assert_called_once_with(follow_redirects=True)
+        httpx_client.assert_called_once_with(follow_redirects=True, timeout=30.0)

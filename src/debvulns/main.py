@@ -1,10 +1,9 @@
 import argparse
 import asyncio
-import copy
 import logging
-import os
 
-from . import epss, osv, package, vulnerability
+from . import epss, osv, package, scanner, vulnerability
+from .scanner import detect_suite
 
 
 def create_mcp(transport: str, host: str, port: int, mount_path: str):
@@ -21,8 +20,6 @@ def create_mcp(transport: str, host: str, port: int, mount_path: str):
         )
 
 
-# Setup logging
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("debsecan-mcp")
 
 # Global data stores
@@ -30,43 +27,7 @@ epss_data: dict[str, dict[str, float]] = {}
 installed_packages: list[package.Package] = []
 vulnerability_feed: dict[str, list[vulnerability.Vulnerability]] = {}
 
-
-def detect_suite() -> str:
-    """
-    Detects the current Debian suite codename from environment or /etc/os-release.
-    Raises RuntimeError if suite cannot be determined.
-    """
-    suite = os.getenv("DEBSECAN_SUITE")
-    if suite:
-        return suite
-
-    try:
-        if os.path.exists("/etc/os-release"):
-            with open("/etc/os-release") as f:
-                os_info = {}
-                for line in f:
-                    if "=" in line:
-                        k, v = line.split("=", 1)
-                        os_info[k.strip()] = v.strip().strip('"')
-
-                # Preference: VERSION_CODENAME
-                suite = os_info.get("VERSION_CODENAME")
-                if not suite:
-                    # Fallback for sid/unstable: check PRETTY_NAME or VERSION
-                    pretty_name = os_info.get("PRETTY_NAME", "").lower()
-                    version_str = os_info.get("VERSION", "").lower()
-                    if "sid" in pretty_name or "sid" in version_str:
-                        suite = "sid"
-    except Exception as e:
-        logger.error("Error reading /etc/os-release: %s", e)
-
-    if not suite:
-        raise RuntimeError(
-            "Debian suite could not be detected. "
-            "Please set DEBSECAN_SUITE environment variable."
-        )
-
-    return suite
+__all__ = ["detect_suite", "list_vulnerabilities", "research_cves", "main"]
 
 
 async def list_vulnerabilities(suite: str | None = None):
@@ -87,53 +48,10 @@ async def list_vulnerabilities(suite: str | None = None):
     else:
         vulns_by_pkg = vulnerability_feed
 
-    # Split packages by origin: only Debian-sourced packages are checked
-    # against the Debian Security Tracker feed.
-    debian_pkgs = [p for p in installed_packages if p.is_debian_origin]
-    non_debian_pkgs = [p for p in installed_packages if not p.is_debian_origin]
-
-    if non_debian_pkgs:
-        logger.info(
-            "Skipping %d non-Debian package(s) from Debian feed scan: %s",
-            len(non_debian_pkgs),
-            [p.name for p in non_debian_pkgs],
-        )
-
-    detected_vulnerabilities = []
-    running_kernel_ver = package.get_running_kernel_version()
-
-    # --- Phase 1: Debian Security Tracker scan ---
-    for pkg in debian_pkgs:
-        # Try source package first, fallback to binary package (matching debsecan logic)
-        # debsecan uses: try vulns[source], if KeyError then try vulns[binary]
-        # Map linux-signed-* source packages to "linux"
-        src_name = "linux" if pkg.source.startswith("linux-signed-") else pkg.source
-        relevant_vulns = vulns_by_pkg.get(src_name, None)
-        if relevant_vulns is None:
-            relevant_vulns = vulns_by_pkg.get(pkg.name, [])
-
-        for v in relevant_vulns:
-            if v.is_vulnerable(pkg, running_kernel_version=running_kernel_ver):
-                # Enrich with EPSS score and percentile
-                epss_info = epss_data.get(v.bug_id, {"score": 0.0, "percentile": 0.0})
-                # Create a shallow copy to avoid mutating the feed data
-                v_copy = copy.copy(v)
-                v_copy.epss_score = epss_info["score"]
-                v_copy.epss_percentile = epss_info["percentile"]
-                # Track the actual installed package that matched
-                v_copy.installed_package = pkg.name
-                if v.is_kernel and running_kernel_ver is not None:
-                    v_copy.installed_version = running_kernel_ver
-                else:
-                    v_copy.installed_version = pkg.version
-                detected_vulnerabilities.append(v_copy)
-
-    # Deduplicate by bug_id + installed_package
-    unique_vulns: dict[tuple, vulnerability.Vulnerability] = {}
-    for v in detected_vulnerabilities:
-        key = (v.bug_id, v.installed_package)
-        if key not in unique_vulns:
-            unique_vulns[key] = v
+    debian_pkgs, non_debian_pkgs = scanner.split_packages_by_origin(installed_packages)
+    unique_vulns = scanner.match_debian_vulnerabilities(
+        debian_pkgs, vulns_by_pkg, epss_data
+    )
 
     # --- Phase 2: OSV.dev cross-check for non-Debian packages ---
     if non_debian_pkgs:
@@ -141,32 +59,11 @@ async def list_vulnerabilities(suite: str | None = None):
             osv_results = await osv.check_non_debian_packages(
                 non_debian_pkgs, vulns_by_pkg, epss_data
             )
-            for entry in osv_results:
-                cve_id = entry["cve"]
-                pkg_name = entry["package"]
-                key = (cve_id, pkg_name)
-                if key not in unique_vulns:
-                    # Wrap the OSV result in a lightweight Vulnerability object
-                    # so the categoriser can handle it uniformly.
-                    v_osv = vulnerability.Vulnerability(
-                        bug_id=cve_id,
-                        package=pkg_name,
-                        description=entry["description"],
-                        unstable_version="",
-                        other_versions=[],
-                        is_binary=False,
-                        urgency=entry["urgency"],
-                        remote=None,
-                        fix_available=True,
-                    )
-                    v_osv.epss_score = entry["epss_score"]
-                    v_osv.epss_percentile = entry["epss_percentile"]
-                    v_osv.installed_package = pkg_name
-                    unique_vulns[key] = v_osv
+            scanner.merge_osv_results(unique_vulns, osv_results)
         except Exception as exc:
             logger.error("OSV cross-check failed: %s", exc)
 
-    categorized = vulnerability.categorise_vulnerabilities(list(unique_vulns.values()))
+    categorized = scanner.categorise(unique_vulns)
 
     # Format output for the LLM
     output = {}
@@ -313,9 +210,8 @@ def main():
     mcp.add_tool(list_vulnerabilities)
     mcp.add_tool(research_cves)
 
-    loop = asyncio.get_event_loop()
     try:
-        loop.run_until_complete(initialize())
+        asyncio.run(initialize())
     except Exception as e:
         logger.critical("Server failed to initialize and will not start: %s", e)
         return
