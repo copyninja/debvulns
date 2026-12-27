@@ -44,14 +44,14 @@ This document records the codebase review of `debvulns` (CLI, Prometheus exporte
 
 ## Atomic Commits
 
-| Commit | Summary |
-|--------|---------|
-| `ca9745f` | `fix(osv): parse CVSS v3 vectors for severity scoring` |
-| `3c67f18` | `fix(needrestart): compare kernel package versions instead of uname release` |
+| Commit    | Summary                                                                               |
+|-----------|---------------------------------------------------------------------------------------|
+| `ca9745f` | `fix(osv): parse CVSS v3 vectors for severity scoring`                                |
+| `3c67f18` | `fix(needrestart): compare kernel package versions instead of uname release`          |
 | `52f6bad` | `refactor(scanner): extract shared scan pipeline, cache helpers, and suite detection` |
-| `d630f0e` | `fix(exporter): cache rendered metrics, use ThreadingTCPServer, and handle SIGTERM` |
-| `c82da31` | `chore(packaging): move ruff to dev dependencies and fix exporter cache dir docs` |
-| `ae2a8cd` | `style(tests): resolve ruff lint and formatting issues across test suite` |
+| `d630f0e` | `fix(exporter): cache rendered metrics, use ThreadingTCPServer, and handle SIGTERM`   |
+| `c82da31` | `chore(packaging): move ruff to dev dependencies and fix exporter cache dir docs`     |
+| `ae2a8cd` | `style(tests): resolve ruff lint and formatting issues across test suite`             |
 
 ---
 
