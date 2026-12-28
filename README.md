@@ -416,3 +416,12 @@ Note: HTTP mode requires the MCP client to support HTTP transport.
 > sudo apt install build-essential libapt-pkg-dev python3-dev
 > pip install git+https://salsa.debian.org/apt-team/python-apt.git
 > ```
+
+## License
+
+Copyright (C) 2026 Vasudev Kamath `<kamathvasudev@gmail.com>`
+
+This program is free software; you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation; either version 2 of the License, or (at your option) any later
+version (`GPL-2.0-or-later`). See [LICENSE](LICENSE) for the full text.
